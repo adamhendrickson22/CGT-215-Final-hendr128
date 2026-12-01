@@ -3,5 +3,5 @@
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
-  <Project Path="CGT-215-Final-hendr128.vcxproj" />
+  <Project Path="CGT-215-Final-hendr128.vcxproj" Id="fc938467-70a7-4aeb-beb2-cab03dbb35f5" />
 </Solution>
