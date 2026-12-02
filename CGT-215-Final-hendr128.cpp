@@ -345,9 +345,9 @@ void spawnLander() {
         }
         };
 
+    // Initialize the object with a random position and velocity
     Vector2f position = randomVector2f(MIN_SPAWN_X, MAX_SPAWN_X, MIN_SPAWN_Y, MAX_SPAWN_Y);
     Vector2f velocity = randomVector2f(-0.25f, 0.25f, -0.25f, 0.25f);
-
     setPhysicsSprite(lander, "assets/lander.png", position, velocity);
     std::cout << "Spawning lander" << endl;
 }
@@ -365,7 +365,8 @@ void spawnMutant() {
         }
         };
     
-    // Spawn mutants closer to the top or bottom edge
+    // Initialize the object with a random position and velocity
+    // Mutants spawn closer to the top or bottom edge
     Vector2f position;
     int r = rand() % 2;
     if (r == 0) position = randomVector2f(MIN_SPAWN_X, MAX_SPAWN_X, MIN_SPAWN_Y, MIN_SPAWN_Y + 100);
@@ -514,6 +515,7 @@ void handleInputs(PhysicsSprite* ship, long deltaMS) {
         vel.x -= SHIP_ACCELERATION * deltaMS;
     }
 
+    // Set the ship's speed
     float speed = speedUp ? POWERED_SPEED : SHIP_SPEED;
     if (vel.x > speed) vel.x = speed;
     if (vel.x < -speed) vel.x = -speed;
@@ -561,6 +563,7 @@ void handleInputs(PhysicsSprite* ship, long deltaMS) {
     bool space = Keyboard::isKeyPressed(Keyboard::Space);
     if (space && canShoot) {
 
+        // Triple shot powerup
         float direction = (vel.x >= 0.0f) ? 1.0f : -1.0f;
         if (tripleShot) {
             tripleShoot(direction);
@@ -584,6 +587,8 @@ PhysicsRectangle& createBullet(float direction) {
             {
                 numAliens--;
                 score += 100;
+
+                // Randomly spawn an item
                 int r = rand() % 3;
                 if (r == 0 && numItems < MAX_ITEMS) spawnItem(l.getCenter());
 
@@ -601,6 +606,8 @@ PhysicsRectangle& createBullet(float direction) {
             {
                 numAliens--;
                 score += 300;
+
+                // Randomly spawn an item
                 int r = rand() % 3;
                 if (r == 0 && numItems < MAX_ITEMS) spawnItem(m.getCenter());
 
