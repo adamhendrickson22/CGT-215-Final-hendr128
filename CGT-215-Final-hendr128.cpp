@@ -15,44 +15,66 @@ const float WORLD_X = 4000;
 const float WORLD_Y = 600;
 const float UI_HEIGHT = 120;
 const float SHIP_SPEED = 0.5f;
+const float POWERED_SPEED = 0.75f;
 const float SHIP_ACCELERATION = 0.001f;
 const float BULLET_SPEED = 1.2f;
+const float BULLET_HEIGHT = 5.0f;
+const float BULLET_WIDTH = 50.0f;
 const float MAX_BULLET_X = SCREEN_X / 2.0f + 50.0f;
 const float MIN_SPAWN_X = 50;
 const float MAX_SPAWN_X = WORLD_X - 50;
 const float MIN_SPAWN_Y = UI_HEIGHT + (WORLD_Y / 5);
 const float MAX_SPAWN_Y = SCREEN_Y - (WORLD_Y / 5);
+const float MAX_ALIENS = 20;
+const float MAX_ITEMS = 3;
 const float ALIEN_BULLET_SPEED = 0.001f;
 const float AGGRO_DISTANCE = 500.0f;
 const float MAP_WIDTH = 500.0f;
 const float MAP_HEIGHT = 100.0f;
 const float MAP_X = (SCREEN_X - MAP_WIDTH) / 2.0f;
 const float MAP_Y = (UI_HEIGHT - MAP_HEIGHT) / 2.0f;
+const float DOT_SCALE = 5.0f;
 
 PhysicsSprite* createPhysicsSprite(string, Vector2f, Vector2f);
 Vector2f getTextSize(Text);
 void setPhysicsSprite(PhysicsSprite&, string, Vector2f, Vector2f);
 void createAlienBullet(PhysicsSprite&);
-void createBullet(float);
+PhysicsRectangle& createBullet(float);
 void loadTex(Texture&, string);
 void handleInputs(PhysicsSprite*, long);
 void wrapObject(PhysicsShape&, float);
 void spawnLander();
+void spawnMutant();
 void moveAliens();
+void drawMapDot(RectangleShape&, Vector2f, Color);
+void resetShip();
+void spawnItem(Vector2f);
+void givePowerUp();
+void tripleShoot(float);
 
+// Game variables
 RenderWindow window(VideoMode(SCREEN_X, SCREEN_Y), "Defender");
 View camera(FloatRect(0.0f, 0.0f, SCREEN_X, SCREEN_Y));
 World world(Vector2f(0, 0));
 int score = 0;
 int lives = 3;
+int numAliens = 0;
+int numItems = 0;
 
+// Ship variables
 PhysicsSprite* ship;
 bool canShoot = false;
+bool shootUp = false;
+bool speedUp = false;
+bool tripleShot = false;
+long powerupMS = 0;
 
-int numAliens = 0;
-PhysicsShapeList<PhysicsSprite> aliens;
+// Object lists
+PhysicsShapeList<PhysicsSprite> landers;
+PhysicsShapeList<PhysicsSprite> mutants;
 PhysicsShapeList<PhysicsSprite> alienBullets;
 PhysicsShapeList<PhysicsRectangle> shipBullets;
+PhysicsShapeList<PhysicsSprite> items;
 
 int main()
 {
@@ -61,21 +83,25 @@ int main()
         cout << "Could not load font." << endl;
     }
 
+    // Score text box
     Text scoreText;
     scoreText.setFont(fnt);
     Vector2f scoreSize = getTextSize(scoreText);
     scoreText.setPosition(50 - (scoreSize.x / 2), UI_HEIGHT / 2 - (scoreSize.y / 2));
 
+    // Lives text box
     Text livesText;
     livesText.setFont(fnt);
     Vector2f livesSize = getTextSize(livesText);
     livesText.setPosition(SCREEN_X - 150 - (livesSize.x / 2), UI_HEIGHT / 2 - (livesSize.y / 2));
 
+    // Outer border for the minimap
     RectangleShape mapBorder(Vector2f(MAP_WIDTH, MAP_HEIGHT));
     mapBorder.setPosition(MAP_X, MAP_Y);
     mapBorder.setFillColor(Color::Transparent);
     mapBorder.setOutlineThickness(2.0f);
 
+    // Inner rectangle of the minimap
     float camWidth = MAP_WIDTH * (SCREEN_X / WORLD_X);
     float camX = MAP_X + (MAP_WIDTH - camWidth) / 2.0f;
     RectangleShape mapCam(Vector2f(camWidth, MAP_HEIGHT));
@@ -84,8 +110,10 @@ int main()
     mapCam.setOutlineThickness(2.0f);
     mapCam.setPosition(camX, MAP_Y);
 
+    // Create the ship
     ship = createPhysicsSprite("assets/ship.png", Vector2f(SCREEN_X / 2, WORLD_Y / 2), Vector2f(0, 0));
 
+    // Initialize clock and global game times
     Clock clock;
     Time lastTime = clock.getElapsedTime();
     long alienMS = 0;
@@ -97,6 +125,7 @@ int main()
         while (!gameOver) {
             gameOver = lives < 1;
 
+            // Update times
             Time currentTime = clock.getElapsedTime();
             Time deltaTime = currentTime - lastTime;
             long deltaMS = deltaTime.asMilliseconds();
@@ -107,29 +136,46 @@ int main()
                 alienMS += deltaMS;
                 shootMS += deltaMS;
 
+                // Decrease the ship's power up time
+                if (powerupMS > 0) {
+                    powerupMS -= deltaMS;
+                }
+                else {
+                    powerupMS = 0;
+                    resetShip();
+                }
+
                 handleInputs(ship, deltaMS);
+                moveAliens();
                 world.UpdatePhysics(deltaMS);
 
-                moveAliens();
-
+                // Set the camera on the ship and set the view
                 camera.setCenter(ship->getCenter().x, WORLD_Y / 2);
                 window.setView(camera);
 
-                aliens.DoRemovals();
+                // Remove any objects
+                landers.DoRemovals();
+                mutants.DoRemovals();
                 shipBullets.DoRemovals();
                 alienBullets.DoRemovals();
+                items.DoRemovals();
 
                 window.clear();
                 window.draw(*ship);
 
+                // Draw all object lists
                 float shipX = ship->getCenter().x;
-                aliens.DoRemovals();
-                for (PhysicsSprite& a : aliens) {
-                    window.draw(a);
-                    wrapObject(a, shipX);
+                for (PhysicsSprite& l : landers) {
+                    window.draw(l);
+                    wrapObject(l, shipX);
                 }
 
-                shipBullets.DoRemovals();
+                for (PhysicsSprite& m : mutants) {
+                    window.draw(m);
+                    wrapObject(m, shipX);
+                }
+
+                // Draw bullets and remove any that go off the screen
                 for (PhysicsRectangle& b : shipBullets) {
                     if (std::abs(b.getCenter().x - shipX) > MAX_BULLET_X) {
                         world.RemovePhysicsBody(b);
@@ -140,7 +186,6 @@ int main()
                     wrapObject(b, shipX);
                 }
 
-                alienBullets.DoRemovals();
                 for (PhysicsSprite& b : alienBullets) {
                     float objX = b.getCenter().x;
                     float objY = b.getCenter().y;
@@ -157,37 +202,66 @@ int main()
                     wrapObject(b, shipX);
                 }
 
+                for (PhysicsSprite& i : items) {
+                    window.draw(i);
+                    wrapObject(i, shipX);
+                }
+
+                // Set camera for UI
                 window.setView(window.getDefaultView());
 
+                // Set the score text
                 scoreText.setString("SCORE: " + std::to_string(score));
                 livesText.setString("LIVES: " + std::to_string(lives));
                 window.draw(scoreText);
                 window.draw(livesText);
 
+                // Draw the map
                 window.draw(mapBorder);
                 window.draw(mapCam);
+
+                // Draw the map dots
+                drawMapDot(mapBorder, ship->getCenter(), Color::White);
+                for (PhysicsSprite& l : landers) drawMapDot(mapBorder, l.getCenter(), Color::Blue);
+                for (PhysicsSprite& m : mutants) drawMapDot(mapBorder, m.getCenter(), Color::Blue);
+                for (PhysicsSprite& b : alienBullets) drawMapDot(mapBorder, b.getCenter(), Color::Red);
+                for (PhysicsRectangle& b : shipBullets) drawMapDot(mapBorder, b.getCenter(), Color::Green);
+                for (PhysicsSprite& i : items) drawMapDot(mapBorder, i.getCenter(), Color::Yellow);
 
                 window.display();
             }
 
+            // Alien shoot timer
             if (shootMS > 300) {
                 shootMS = 0;
 
-                for (PhysicsSprite& a : aliens) {
-                    Vector2f diff = a.getCenter() - ship->getCenter();
+                // Landers shoot
+                for (PhysicsSprite& l : landers) {
+                    Vector2f diff = l.getCenter() - ship->getCenter();
                     if (std::abs(diff.x) < AGGRO_DISTANCE && std::abs(diff.y) < AGGRO_DISTANCE &&
                         rand() % 100 < 35) {
-                        createAlienBullet(a);
-                        std::cout << "alien shoots";
+                        createAlienBullet(l);
+                    }
+                }
+
+                // Mutants shoot
+                for (PhysicsSprite& m : mutants) {
+                    Vector2f diff = m.getCenter() - ship->getCenter();
+                    if (std::abs(diff.x) < AGGRO_DISTANCE && std::abs(diff.y) < AGGRO_DISTANCE &&
+                        rand() % 100 < 35) {
+                        createAlienBullet(m);
                     }
                 }
             }
 
+            // Alien spawn timer
             if (alienMS > 2000) {
                 alienMS = 0;
 
-                if (numAliens < 20) {
-                    spawnLander();
+                if (numAliens < MAX_ALIENS) {
+                    int r = rand() % 2;
+                    if (r == 0) spawnLander();
+                    else spawnMutant();
                     numAliens++;
                 }
             }
@@ -195,6 +269,7 @@ int main()
 
         while (gameOver) {
 
+            // Draw the game over text
             Text gameOverText;
             gameOverText.setFont(fnt);
             gameOverText.setPosition(SCREEN_X / 2, SCREEN_Y / 2);
@@ -205,12 +280,18 @@ int main()
             window.draw(gameOverText);
             window.display();
 
+            // Space to play again
             if (Keyboard::isKeyPressed(Keyboard::Space)) {
 
                 // Clear everything from the window
-                for (auto& a : aliens) {
-                    world.RemovePhysicsBody(a);
-                    aliens.QueueRemove(a);
+                for (auto& l : landers) {
+                    world.RemovePhysicsBody(l);
+                    landers.QueueRemove(l);
+                }
+
+                for (auto& m : mutants) {
+                    world.RemovePhysicsBody(m);
+                    mutants.Remove(m);
                 }
 
                 for (auto& b : shipBullets) {
@@ -223,9 +304,11 @@ int main()
                     alienBullets.QueueRemove(b);
                 }
 
-                aliens.DoRemovals();
+                landers.DoRemovals();
+                mutants.DoRemovals();
                 shipBullets.DoRemovals();
                 alienBullets.DoRemovals();
+                items.DoRemovals();
 
                 ship->setCenter(Vector2f(WORLD_X / 2, WORLD_Y / 2));
 
@@ -237,8 +320,8 @@ int main()
     }
 }
 
-Vector2f randomVector2f(float minX, float maxX, float minY, float maxY) {
-   
+// Return a random Vector2f
+Vector2f randomVector2f(float minX, float maxX, float minY, float maxY) {   
     static std::random_device rd;
     static std::mt19937 gen(rd());
 
@@ -248,16 +331,17 @@ Vector2f randomVector2f(float minX, float maxX, float minY, float maxY) {
     return Vector2f(distX(gen), distY(gen));
 }
 
+// Spawn a lander alien
 void spawnLander() {
-    PhysicsSprite& lander = aliens.Create();
+    PhysicsSprite& lander = landers.Create();
 
     lander.onCollision = [&lander]
     (PhysicsBodyCollisionResult result) {
         if (result.object2 == *ship)
         {
-            world.RemovePhysicsBody(lander);
-            aliens.QueueRemove(lander);
             lives--;
+            world.RemovePhysicsBody(lander);
+            landers.QueueRemove(lander);
         }
         };
 
@@ -265,11 +349,96 @@ void spawnLander() {
     Vector2f velocity = randomVector2f(-0.25f, 0.25f, -0.25f, 0.25f);
 
     setPhysicsSprite(lander, "assets/lander.png", position, velocity);
-    std::cout << "Creating lander";
+    std::cout << "Spawning lander" << endl;
 }
 
+void spawnMutant() {
+    PhysicsSprite& mutant = mutants.Create();
+
+    mutant.onCollision = [&mutant]
+    (PhysicsBodyCollisionResult result) {
+        if (result.object2 == *ship)
+        {
+            lives--;
+            world.RemovePhysicsBody(mutant);
+            mutants.QueueRemove(mutant);
+        }
+        };
+    
+    // Spawn mutants closer to the top or bottom edge
+    Vector2f position;
+    int r = rand() % 2;
+    if (r == 0) position = randomVector2f(MIN_SPAWN_X, MAX_SPAWN_X, MIN_SPAWN_Y, MIN_SPAWN_Y + 100);
+    else position = randomVector2f(MIN_SPAWN_X, MAX_SPAWN_X, MAX_SPAWN_Y - 100, MAX_SPAWN_Y);
+    Vector2f velocity = randomVector2f(-0.1f, 0.1f, -0.05f, 0.05f);
+
+    setPhysicsSprite(mutant, "assets/mutant.png", position, velocity);
+    std::cout << "Spawning mutant" << endl;
+}
+
+// Spawn an item
+void spawnItem(Vector2f position) {
+    PhysicsSprite& item = items.Create();
+
+    item.onCollision = [&item]
+    (PhysicsBodyCollisionResult result) {
+        if (result.object2 == *ship) {
+            numItems--;
+            givePowerUp();
+
+            world.RemovePhysicsBody(item);
+            items.QueueRemove(item);
+        }
+        };
+
+    setPhysicsSprite(item, "assets/item.png", position, Vector2f(0, 0));
+    item.setStatic(true);
+
+    numItems++;
+    std::cout << "Spawning item" << endl;
+}
+
+// Give the player a random power up
+void givePowerUp() {
+    int r = rand() % 3;
+
+    if (r == 0) {
+        speedUp = true;
+        std::cout << "Speed up" << endl;
+    }
+    else if (r == 1) {
+        shootUp = true;
+        std::cout << "Shoot up" << endl;
+    }
+    else {
+        tripleShot = true;
+        std::cout << "Triple shot" << endl;
+    }
+
+    powerupMS = 7000;
+    score += 500;
+}
+
+// Reset the ship powerups
+void resetShip() {
+    speedUp = false;
+    shootUp = false;
+    tripleShot = false;
+}
+
+// Flip y velocity if the aliens go over the top or bottom edge
 void moveAliens() {
-    for (PhysicsSprite& obj : aliens) {
+    for (PhysicsSprite& obj : landers) {
+        Vector2f position = obj.getCenter();
+        if (position.y < MIN_SPAWN_Y || position.y > MAX_SPAWN_Y) {
+            Vector2f vel = Vector2f(obj.getVelocity().x, -obj.getVelocity().y);
+            vel.x = std::clamp(vel.x, -0.25f, 0.25f);
+            vel.y = std::clamp(vel.y, -0.25f, 0.25f);
+            obj.setVelocity(vel);
+        }
+    }
+
+    for (PhysicsSprite& obj : mutants) {
         Vector2f position = obj.getCenter();
         if (position.y < MIN_SPAWN_Y || position.y > MAX_SPAWN_Y) {
             Vector2f vel = Vector2f(obj.getVelocity().x, -obj.getVelocity().y);
@@ -280,6 +449,7 @@ void moveAliens() {
     }
 }
 
+// Set a physics sprite created from a PhysicsShapeList
 void setPhysicsSprite(PhysicsSprite& obj, string spriteFile, Vector2f center, Vector2f velocity) {
     Texture* tex = new Texture();
     loadTex(*tex, spriteFile);
@@ -298,6 +468,7 @@ void setPhysicsSprite(PhysicsSprite& obj, string spriteFile, Vector2f center, Ve
     world.AddPhysicsBody(obj);
 }
 
+// Initialize a physics sprite object
 PhysicsSprite* createPhysicsSprite(string spriteFile, Vector2f center, Vector2f velocity) {
     PhysicsSprite* obj = new PhysicsSprite();
     Texture* tex = new Texture();
@@ -314,6 +485,7 @@ PhysicsSprite* createPhysicsSprite(string spriteFile, Vector2f center, Vector2f 
     return obj;
 }
 
+// Wrap objects around the world based on the ship position
 void wrapObject(PhysicsShape& obj, float shipX) {
     Vector2f pos = obj.getCenter();
     float x = pos.x - shipX;
@@ -330,6 +502,7 @@ void wrapObject(PhysicsShape& obj, float shipX) {
     }
 }
 
+// User inputs
 void handleInputs(PhysicsSprite* ship, long deltaMS) {
     Vector2f vel = ship->getVelocity();
 
@@ -341,10 +514,11 @@ void handleInputs(PhysicsSprite* ship, long deltaMS) {
         vel.x -= SHIP_ACCELERATION * deltaMS;
     }
 
-    if (vel.x > SHIP_SPEED) vel.x = SHIP_SPEED;
-    if (vel.x < -SHIP_SPEED) vel.x = -SHIP_SPEED;
+    float speed = speedUp ? POWERED_SPEED : SHIP_SPEED;
+    if (vel.x > speed) vel.x = speed;
+    if (vel.x < -speed) vel.x = -speed;
 
-    vel.x = std::clamp(vel.x, -SHIP_SPEED, SHIP_SPEED);
+    vel.x = std::clamp(vel.x, -speed, speed);
     vel.y = 0;
     ship->setVelocity(vel);
 
@@ -364,6 +538,7 @@ void handleInputs(PhysicsSprite* ship, long deltaMS) {
         Vector2f newPos(ship->getCenter());
         newPos.y = newPos.y - (SHIP_SPEED * deltaMS);
 
+        // Prevent going over the top edge
         if (newPos.y < UI_HEIGHT - halfY) {
             newPos.y = UI_HEIGHT - halfY;
         }
@@ -374,6 +549,7 @@ void handleInputs(PhysicsSprite* ship, long deltaMS) {
         Vector2f newPos(ship->getCenter());
         newPos.y = newPos.y + (SHIP_SPEED * deltaMS);
 
+        // Prevent going over the bottom edge
         if (newPos.y > SCREEN_Y - 3 * halfY) {
             newPos.y = SCREEN_Y - 3 * halfY;
         }
@@ -383,26 +559,36 @@ void handleInputs(PhysicsSprite* ship, long deltaMS) {
 
     // Shoot
     bool space = Keyboard::isKeyPressed(Keyboard::Space);
-    if (space && !canShoot) {
+    if (space && canShoot) {
+
         float direction = (vel.x >= 0.0f) ? 1.0f : -1.0f;
-        createBullet(direction);
+        if (tripleShot) {
+            tripleShoot(direction);
+        }
+        else {
+            createBullet(direction);
+        }
     }
 
-    canShoot = space; // Only shoot once this frame
+    canShoot = !space; // Only shoot once this frame (unless shoot up)
 }
 
-void createBullet(float direction) {
+// Spawn a ship bullet
+PhysicsRectangle& createBullet(float direction) {
     PhysicsRectangle& bullet = shipBullets.Create();
 
     bullet.onCollision = [&bullet]
     (PhysicsBodyCollisionResult result) {
-        for (PhysicsSprite& a : aliens) {
-            if (result.object2 == a)
+        for (PhysicsSprite& l : landers) {
+            if (result.object2 == l)
             {
-                world.RemovePhysicsBody(a);
-                aliens.QueueRemove(a);
                 numAliens--;
                 score += 100;
+                int r = rand() % 3;
+                if (r == 0 && numItems < MAX_ITEMS) spawnItem(l.getCenter());
+
+                world.RemovePhysicsBody(l);
+                landers.QueueRemove(l);
 
                 world.RemovePhysicsBody(bullet);
                 shipBullets.QueueRemove(bullet);
@@ -410,21 +596,57 @@ void createBullet(float direction) {
             }
         }
 
-        if (result.object2 != *ship) {
-            world.RemovePhysicsBody(bullet);
-            shipBullets.QueueRemove(bullet);
+        for (PhysicsSprite& m : mutants) {
+            if (result.object2 == m)
+            {
+                numAliens--;
+                score += 300;
+                int r = rand() % 3;
+                if (r == 0 && numItems < MAX_ITEMS) spawnItem(m.getCenter());
+
+                world.RemovePhysicsBody(m);
+                mutants.QueueRemove(m);
+
+                world.RemovePhysicsBody(bullet);
+                shipBullets.QueueRemove(bullet);
+                return;
+            }
+        }
+
+        for (PhysicsSprite& b : alienBullets) {
+            if (result.object2 == b) {
+                world.RemovePhysicsBody(bullet);
+                shipBullets.QueueRemove(bullet);
+            }
         }
     };
 
-    bullet.setSize(Vector2f(30.0f, 4.0f));
+    float b_width = shootUp ? BULLET_WIDTH * 2 : BULLET_WIDTH;
+    float b_height = shootUp ? BULLET_HEIGHT * 2 : BULLET_HEIGHT;
+    bullet.setSize(Vector2f(b_width, b_height));
     bullet.setFillColor(Color::Green);
     bullet.setCenter(ship->getCenter());
     bullet.setVelocity(Vector2f(direction, 0.0f));
     world.AddPhysicsBody(bullet);
+    return bullet;
 }
 
-void createAlienBullet(PhysicsSprite& alien) {
+// Triple shoot powerup
+void tripleShoot(float direction) {
+    for (int i = 0; i < 3; i++) {
+        PhysicsRectangle& b = createBullet(direction);
 
+        float y_offset = 0;
+        if (i == 0) y_offset = BULLET_HEIGHT * 6;
+        else if (i == 2) y_offset = -(BULLET_HEIGHT * 6);
+
+        Vector2f pos = ship->getCenter();
+        b.setCenter(Vector2f(pos.x, pos.y + y_offset));
+    }
+}
+
+// Spawn an alien bullet
+void createAlienBullet(PhysicsSprite& alien) {
     Vector2f alienPos = alien.getCenter();
     Vector2f shipPos = ship->getCenter();
     Vector2f direction = shipPos - alienPos;
@@ -434,17 +656,48 @@ void createAlienBullet(PhysicsSprite& alien) {
 
     bullet.onCollision = [&bullet, &alien]
     (PhysicsBodyCollisionResult result) {
+
         if (result.object2 == *ship)
         {
+            lives--;
             world.RemovePhysicsBody(bullet);
             alienBullets.QueueRemove(bullet);
-            lives--;
         }
         else if (result.object2 != alien) {
             world.RemovePhysicsBody(bullet);
             alienBullets.QueueRemove(bullet);
         }
         };
+}
+
+// Draw a given object on the map
+void drawMapDot(RectangleShape& mapBorder, Vector2f worldPos, Color color) {
+    float ratio = MAP_WIDTH / WORLD_X;
+    float shipX = ship->getCenter().x;
+
+    // Wrap dots
+    float x = worldPos.x - shipX;
+    if (x > WORLD_X / 2.0f) {
+        x -= WORLD_X;
+    }
+    else if (x < -WORLD_X / 2.0f) {
+        x += WORLD_X;
+    }
+
+    // Get the dot position based on the position in the world
+    float dotX = (MAP_X + MAP_WIDTH / 2.0f) + x * ratio;
+    float dotY = (MAP_Y + ((worldPos.y - UI_HEIGHT) / WORLD_Y) * MAP_HEIGHT);
+    if (dotX < MAP_X || dotX > MAP_X + MAP_WIDTH ||
+        dotY < MAP_Y || dotY > MAP_Y + MAP_HEIGHT) {
+        return;
+    }
+
+    RectangleShape dot;
+    dot.setSize(Vector2f(DOT_SCALE, DOT_SCALE));
+    dot.setOrigin(DOT_SCALE / 2.0f, DOT_SCALE / 2.0f);
+    dot.setFillColor(color);
+    dot.setPosition(dotX, dotY);
+    window.draw(dot);
 }
 
 // Helper to load a texture
