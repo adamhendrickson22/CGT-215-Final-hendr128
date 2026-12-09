@@ -82,12 +82,47 @@ PhysicsShapeList<PhysicsRectangle> shipBullets;
 PhysicsShapeList<PhysicsSprite> items;
 PhysicsShapeList<PhysicsRectangle> shipTrail;
 
+// Load and create the hit sound effect
+Sound shootSound;
+Sound alienDieSound;
+Sound powerupSound;
+Sound dieSound;
+bool deathPlayed = false;
+
 int main()
 {
     Font fnt;
     if (!fnt.loadFromFile("assets/pixeloperator.ttf")) {
         cout << "Could not load font." << endl;
     }
+
+    SoundBuffer shootBuffer;
+    if (!shootBuffer.loadFromFile("assets/fighter-shoot.ogg")) {
+        cout << "Could not load assets/fighter-shoot.ogg";
+        exit(5);
+    }
+    shootSound.setBuffer(shootBuffer);
+
+    SoundBuffer alienBuffer;
+    if (!alienBuffer.loadFromFile("assets/alien-die.ogg")) {
+        cout << "Could not load assets/alien-die.ogg";
+        exit(5);
+    }
+    alienDieSound.setBuffer(alienBuffer);
+
+    SoundBuffer powerupBuffer;
+    if (!powerupBuffer.loadFromFile("assets/power-up.ogg")) {
+        cout << "Could not load assets/alien-die.ogg";
+        exit(5);
+    }
+    powerupSound.setBuffer(powerupBuffer);
+
+    SoundBuffer dieBuffer;
+    if (!dieBuffer.loadFromFile("assets/fighter-explode.ogg")) {
+        cout << "Could not load assets/alien-die.ogg";
+        exit(5);
+    }
+    dieSound.setBuffer(dieBuffer);
 
     // Score text box
     Text scoreText;
@@ -120,15 +155,25 @@ int main()
     Texture bgTexture;
     loadTex(bgTexture, "assets/background.png");
 
+    // Background one for wrapping
     RectangleShape bgOne(Vector2f(MAP_WIDTH / 2, MAP_HEIGHT / 2));
     bgOne.setPosition(Vector2f(0, BACKGROUND_Y));
     bgOne.setTexture(&bgTexture);
     bgOne.setScale(Vector2f(8.0f, 8.0f));
 
+    // Background two for wrapping
     RectangleShape bgTwo(Vector2f(MAP_WIDTH / 2, MAP_HEIGHT / 2));
     bgTwo.setPosition(Vector2f(0, BACKGROUND_Y));
     bgTwo.setTexture(&bgTexture);
     bgTwo.setScale(Vector2f(8.0f, 8.0f));
+
+    // Create the game start text
+    Text startText;
+    startText.setFont(fnt);
+    startText.setString("PRESS SPACE");
+
+    Vector2f sz = getTextSize(startText);
+    startText.setPosition(SCREEN_X / 2 - (sz.x / 2), UI_HEIGHT + (WORLD_Y / 2) - (sz.y / 2));
 
     // Create the ship
     ship = createPhysicsSprite("assets/ship.png", Vector2f(SCREEN_X / 2, WORLD_Y / 2), Vector2f(0, 0));
@@ -140,6 +185,60 @@ int main()
     long shootMS = 0;
 
     bool gameOver = false;
+
+    while (true) {
+        Time currentTime = clock.getElapsedTime();
+        Time deltaTime = currentTime - lastTime;
+        long deltaMS = deltaTime.asMilliseconds();
+
+        if (deltaMS > 9) {
+            lastTime = currentTime;
+
+            window.clear();
+            world.UpdatePhysics(deltaMS);
+
+            camera.setCenter(ship->getCenter().x, WORLD_Y / 2);
+            window.setView(camera);
+
+            ship->setVelocity(Vector2f(SHIP_SPEED, 0));
+
+            drawTrail();
+
+            for (PhysicsRectangle& r : shipTrail) {
+                Vector2f size = r.getSize();
+                float grow = 0.15f;
+                size.x += grow;
+                size.y += grow;
+
+                if (size.x < MAX_TRAIL_SIZE || size.y < MAX_TRAIL_SIZE) {
+                    r.setSize(size);
+                }
+                else {
+                    shipTrail.QueueRemove(r);
+                }
+
+                window.draw(r);
+            }
+
+            window.draw(*ship);
+            window.draw(bgOne);
+            window.draw(bgTwo);
+            moveBackgrounds(bgOne, bgTwo, ship->getCenter().x);
+
+            shipTrail.DoRemovals();
+
+            // Set camera for UI
+            window.setView(window.getDefaultView());
+
+            window.draw(startText);
+            window.display();
+        }
+
+        // Space to play again
+        if (Keyboard::isKeyPressed(Keyboard::Space)) {
+            break;
+        }
+    }
 
     while (true) {
         while (!gameOver) {
@@ -185,20 +284,20 @@ int main()
                 window.draw(bgOne);
                 window.draw(bgTwo);
 
-                for (PhysicsRectangle& s : shipTrail) {
-                    Vector2f size = s.getSize();
+                for (PhysicsRectangle& r : shipTrail) {
+                    Vector2f size = r.getSize();
                     float grow = 0.15f;
                     size.x += grow;
                     size.y += grow;
 
                     if (size.x < MAX_TRAIL_SIZE || size.y < MAX_TRAIL_SIZE) {
-                        s.setSize(size);
+                        r.setSize(size);
                     }
                     else {
-                        shipTrail.QueueRemove(s);
+                        shipTrail.QueueRemove(r);
                     }
 
-                    window.draw(s);
+                    window.draw(r);
                 }
 
                 window.draw(*ship);
@@ -310,15 +409,13 @@ int main()
         }
 
         while (gameOver) {
-
             // Draw the game over text
             Text gameOverText;
             gameOverText.setFont(fnt);
-            gameOverText.setPosition(SCREEN_X / 2, SCREEN_Y / 2);
             gameOverText.setString("GAME OVER");
             
             Vector2f sz = getTextSize(gameOverText);
-            gameOverText.setPosition(SCREEN_X / 2 - (sz.x / 2), SCREEN_Y / 2 - (sz.y / 2));
+            gameOverText.setPosition(SCREEN_X / 2 - (sz.x / 2), UI_HEIGHT + (WORLD_Y / 2) - (sz.y / 2));
             window.draw(gameOverText);
             window.display();
 
@@ -333,7 +430,7 @@ int main()
 
                 for (auto& m : mutants) {
                     world.RemovePhysicsBody(m);
-                    mutants.Remove(m);
+                    mutants.QueueRemove(m);
                 }
 
                 for (auto& b : shipBullets) {
@@ -380,15 +477,16 @@ Vector2f randomVector2f(float minX, float maxX, float minY, float maxY) {
 // Spawn a lander alien
 void spawnLander() {
     PhysicsSprite& lander = landers.Create();
-    bool hit = false;
 
-    lander.onCollision = [&hit, &lander]
-    (PhysicsBodyCollisionResult result) {
+    lander.onCollision = [hit = false, &lander]
+    (PhysicsBodyCollisionResult result) mutable {
         if (hit == true) return;
 
         if (result.object2 == *ship)
         {
             hit = true;
+            alienDieSound.play();
+            dieSound.play();
             lives--;
             numAliens--;
             world.RemovePhysicsBody(lander);
@@ -406,15 +504,16 @@ void spawnLander() {
 
 void spawnMutant() {
     PhysicsSprite& mutant = mutants.Create();
-    bool hit = false;
 
-    mutant.onCollision = [&hit, &mutant]
-    (PhysicsBodyCollisionResult result) {
+    mutant.onCollision = [hit = false, &mutant]
+    (PhysicsBodyCollisionResult result) mutable {
         if (hit == true) return;
 
         if (result.object2 == *ship)
         {
             hit = true;
+            alienDieSound.play();
+            dieSound.play();
             lives--;
             numAliens--;
             world.RemovePhysicsBody(mutant);
@@ -438,10 +537,9 @@ void spawnMutant() {
 // Spawn an item
 void spawnItem(Vector2f position) {
     PhysicsSprite& item = items.Create();
-    bool hit = false;
 
-    item.onCollision = [&hit, &item]
-    (PhysicsBodyCollisionResult result) {
+    item.onCollision = [hit = false, &item]
+    (PhysicsBodyCollisionResult result) mutable {
         if (hit == true) return;
 
         if (result.object2 == *ship) {
@@ -479,6 +577,7 @@ void givePowerUp() {
         std::cout << "Triple shot" << endl;
     }
 
+    powerupSound.play();
     powerupMS = 7000;
     score += 500;
 }
@@ -636,6 +735,8 @@ void handleInputs(PhysicsSprite* ship, long deltaMS) {
         else {
             createBullet(direction);
         }
+
+        shootSound.play();
     }
 
     canShoot = !space; // Only shoot once this frame (unless shoot up)
@@ -644,16 +745,17 @@ void handleInputs(PhysicsSprite* ship, long deltaMS) {
 // Spawn a ship bullet
 PhysicsRectangle& createBullet(float direction) {
     PhysicsRectangle& bullet = shipBullets.Create();
-    bool hit = false;
 
-    bullet.onCollision = [&hit, &bullet]
-    (PhysicsBodyCollisionResult result) {
+    bullet.onCollision = [hit = false, &bullet]
+    (PhysicsBodyCollisionResult result) mutable {
         if (hit == true) return;
 
         for (PhysicsSprite& l : landers) {
             if (result.object2 == l)
             {
                 hit = true;
+                alienDieSound.play();
+
                 numAliens--;
                 score += 100;
 
@@ -732,15 +834,15 @@ void createAlienBullet(PhysicsSprite& alien) {
 
     PhysicsSprite& bullet = alienBullets.Create();
     setPhysicsSprite(bullet, "assets/alienbullet.png", alien.getCenter(), direction * ALIEN_BULLET_SPEED);
-    bool hit = false;
 
-    bullet.onCollision = [&hit, &bullet, &alien]
-    (PhysicsBodyCollisionResult result) {
+    bullet.onCollision = [hit = false, &bullet, &alien]
+    (PhysicsBodyCollisionResult result) mutable {
         if (hit == true) return;
 
         if (result.object2 == *ship)
         {
             hit = true;
+            dieSound.play();
             lives--;
             world.RemovePhysicsBody(bullet);
             alienBullets.QueueRemove(bullet);
