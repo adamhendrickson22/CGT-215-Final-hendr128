@@ -34,6 +34,9 @@ const float MAP_HEIGHT = 100.0f;
 const float MAP_X = (SCREEN_X - MAP_WIDTH) / 2.0f;
 const float MAP_Y = (UI_HEIGHT - MAP_HEIGHT) / 2.0f;
 const float DOT_SCALE = 5.0f;
+const float BACKGROUND_Y = SCREEN_Y - WORLD_Y;
+const float TRAIL_SIZE = 5.0f;
+const float MAX_TRAIL_SIZE = 15.0f;
 
 PhysicsSprite* createPhysicsSprite(string, Vector2f, Vector2f);
 Vector2f getTextSize(Text);
@@ -47,10 +50,12 @@ void spawnLander();
 void spawnMutant();
 void moveAliens();
 void drawMapDot(RectangleShape&, Vector2f, Color);
+void moveBackgrounds(RectangleShape&, RectangleShape&, float);
 void resetShip();
 void spawnItem(Vector2f);
 void givePowerUp();
 void tripleShoot(float);
+void drawTrail();
 
 // Game variables
 RenderWindow window(VideoMode(SCREEN_X, SCREEN_Y), "Defender");
@@ -75,6 +80,7 @@ PhysicsShapeList<PhysicsSprite> mutants;
 PhysicsShapeList<PhysicsSprite> alienBullets;
 PhysicsShapeList<PhysicsRectangle> shipBullets;
 PhysicsShapeList<PhysicsSprite> items;
+PhysicsShapeList<PhysicsRectangle> shipTrail;
 
 int main()
 {
@@ -109,6 +115,20 @@ int main()
     mapCam.setOutlineColor(Color::Yellow);
     mapCam.setOutlineThickness(2.0f);
     mapCam.setPosition(camX, MAP_Y);
+
+    // Create background sprites
+    Texture bgTexture;
+    loadTex(bgTexture, "assets/background.png");
+
+    RectangleShape bgOne(Vector2f(MAP_WIDTH / 2, MAP_HEIGHT / 2));
+    bgOne.setPosition(Vector2f(0, BACKGROUND_Y));
+    bgOne.setTexture(&bgTexture);
+    bgOne.setScale(Vector2f(8.0f, 8.0f));
+
+    RectangleShape bgTwo(Vector2f(MAP_WIDTH / 2, MAP_HEIGHT / 2));
+    bgTwo.setPosition(Vector2f(0, BACKGROUND_Y));
+    bgTwo.setTexture(&bgTexture);
+    bgTwo.setScale(Vector2f(8.0f, 8.0f));
 
     // Create the ship
     ship = createPhysicsSprite("assets/ship.png", Vector2f(SCREEN_X / 2, WORLD_Y / 2), Vector2f(0, 0));
@@ -159,12 +179,34 @@ int main()
                 shipBullets.DoRemovals();
                 alienBullets.DoRemovals();
                 items.DoRemovals();
+                shipTrail.DoRemovals();
 
                 window.clear();
+                window.draw(bgOne);
+                window.draw(bgTwo);
+
+                for (PhysicsRectangle& s : shipTrail) {
+                    Vector2f size = s.getSize();
+                    float grow = 0.15f;
+                    size.x += grow;
+                    size.y += grow;
+
+                    if (size.x < MAX_TRAIL_SIZE || size.y < MAX_TRAIL_SIZE) {
+                        s.setSize(size);
+                    }
+                    else {
+                        shipTrail.QueueRemove(s);
+                    }
+
+                    window.draw(s);
+                }
+
                 window.draw(*ship);
+                float shipX = ship->getCenter().x;
+
+                moveBackgrounds(bgOne, bgTwo, ship->getCenter().x);
 
                 // Draw all object lists
-                float shipX = ship->getCenter().x;
                 for (PhysicsSprite& l : landers) {
                     window.draw(l);
                     wrapObject(l, shipX);
@@ -309,6 +351,10 @@ int main()
                 shipBullets.DoRemovals();
                 alienBullets.DoRemovals();
                 items.DoRemovals();
+                shipTrail.DoRemovals();
+
+                numAliens = 0;
+                numItems = 0;
 
                 ship->setCenter(Vector2f(WORLD_X / 2, WORLD_Y / 2));
 
@@ -334,14 +380,20 @@ Vector2f randomVector2f(float minX, float maxX, float minY, float maxY) {
 // Spawn a lander alien
 void spawnLander() {
     PhysicsSprite& lander = landers.Create();
+    bool hit = false;
 
-    lander.onCollision = [&lander]
+    lander.onCollision = [&hit, &lander]
     (PhysicsBodyCollisionResult result) {
+        if (hit == true) return;
+
         if (result.object2 == *ship)
         {
+            hit = true;
             lives--;
+            numAliens--;
             world.RemovePhysicsBody(lander);
             landers.QueueRemove(lander);
+            return;
         }
         };
 
@@ -354,14 +406,20 @@ void spawnLander() {
 
 void spawnMutant() {
     PhysicsSprite& mutant = mutants.Create();
+    bool hit = false;
 
-    mutant.onCollision = [&mutant]
+    mutant.onCollision = [&hit, &mutant]
     (PhysicsBodyCollisionResult result) {
+        if (hit == true) return;
+
         if (result.object2 == *ship)
         {
+            hit = true;
             lives--;
+            numAliens--;
             world.RemovePhysicsBody(mutant);
             mutants.QueueRemove(mutant);
+            return;
         }
         };
     
@@ -380,15 +438,20 @@ void spawnMutant() {
 // Spawn an item
 void spawnItem(Vector2f position) {
     PhysicsSprite& item = items.Create();
+    bool hit = false;
 
-    item.onCollision = [&item]
+    item.onCollision = [&hit, &item]
     (PhysicsBodyCollisionResult result) {
+        if (hit == true) return;
+
         if (result.object2 == *ship) {
+            hit = true;
             numItems--;
             givePowerUp();
 
             world.RemovePhysicsBody(item);
             items.QueueRemove(item);
+            return;
         }
         };
 
@@ -510,9 +573,11 @@ void handleInputs(PhysicsSprite* ship, long deltaMS) {
     // Horizontal movement
     if (Keyboard::isKeyPressed(Keyboard::D)) {
         vel.x += SHIP_ACCELERATION * deltaMS;
+        drawTrail();
     }
     else if (Keyboard::isKeyPressed(Keyboard::A)) {
         vel.x -= SHIP_ACCELERATION * deltaMS;
+        drawTrail();
     }
 
     // Set the ship's speed
@@ -579,12 +644,16 @@ void handleInputs(PhysicsSprite* ship, long deltaMS) {
 // Spawn a ship bullet
 PhysicsRectangle& createBullet(float direction) {
     PhysicsRectangle& bullet = shipBullets.Create();
+    bool hit = false;
 
-    bullet.onCollision = [&bullet]
+    bullet.onCollision = [&hit, &bullet]
     (PhysicsBodyCollisionResult result) {
+        if (hit == true) return;
+
         for (PhysicsSprite& l : landers) {
             if (result.object2 == l)
             {
+                hit = true;
                 numAliens--;
                 score += 100;
 
@@ -604,6 +673,7 @@ PhysicsRectangle& createBullet(float direction) {
         for (PhysicsSprite& m : mutants) {
             if (result.object2 == m)
             {
+                hit = true;
                 numAliens--;
                 score += 300;
 
@@ -622,8 +692,10 @@ PhysicsRectangle& createBullet(float direction) {
 
         for (PhysicsSprite& b : alienBullets) {
             if (result.object2 == b) {
+                hit = true;
                 world.RemovePhysicsBody(bullet);
                 shipBullets.QueueRemove(bullet);
+                return;
             }
         }
     };
@@ -647,8 +719,8 @@ void tripleShoot(float direction) {
         if (i == 0) y_offset = BULLET_HEIGHT * 6;
         else if (i == 2) y_offset = -(BULLET_HEIGHT * 6);
 
-        Vector2f pos = ship->getCenter();
-        b.setCenter(Vector2f(pos.x, pos.y + y_offset));
+Vector2f pos = ship->getCenter();
+b.setCenter(Vector2f(pos.x, pos.y + y_offset));
     }
 }
 
@@ -660,19 +732,25 @@ void createAlienBullet(PhysicsSprite& alien) {
 
     PhysicsSprite& bullet = alienBullets.Create();
     setPhysicsSprite(bullet, "assets/alienbullet.png", alien.getCenter(), direction * ALIEN_BULLET_SPEED);
+    bool hit = false;
 
-    bullet.onCollision = [&bullet, &alien]
+    bullet.onCollision = [&hit, &bullet, &alien]
     (PhysicsBodyCollisionResult result) {
+        if (hit == true) return;
 
         if (result.object2 == *ship)
         {
+            hit = true;
             lives--;
             world.RemovePhysicsBody(bullet);
             alienBullets.QueueRemove(bullet);
+            return;
         }
         else if (result.object2 != alien) {
+            hit = true;
             world.RemovePhysicsBody(bullet);
             alienBullets.QueueRemove(bullet);
+            return;
         }
         };
 }
@@ -705,6 +783,58 @@ void drawMapDot(RectangleShape& mapBorder, Vector2f worldPos, Color color) {
     dot.setFillColor(color);
     dot.setPosition(dotX, dotY);
     window.draw(dot);
+}
+
+void moveBackgrounds(RectangleShape& bgOne, RectangleShape& bgTwo, float shipX) {
+    RectangleShape* bgLeft = &bgTwo;
+    RectangleShape* bgRight = &bgOne;
+
+    if (bgOne.getPosition().x < bgTwo.getPosition().x) {
+        bgLeft = &bgOne;
+        bgRight = &bgTwo;
+    }
+
+    float width = WORLD_X / 2.0f;
+    float margin = SCREEN_X / 2.0f;
+
+    if (shipX < bgLeft->getPosition().x + margin) {
+        Vector2f posRight = bgLeft->getPosition();
+        posRight.x -= width;
+        bgRight->setPosition(posRight);
+    }
+    else if (shipX > (bgRight->getPosition().x + width) - margin) {
+        Vector2f posLeft = bgRight->getPosition();
+        posLeft.x += width;
+        bgLeft->setPosition(posLeft);
+    }
+}
+
+void drawTrail() {
+    Vector2f pos = ship->getCenter();
+    Vector2f vel = ship->getVelocity();
+    float direction = (vel.x >= 0.0f) ? 1.0f : -1.0f;
+
+    Color color;
+    Color r = Color::Red;
+    Color y = Color::Yellow;
+    if (rand() % 2 == 0) {
+        color = r;
+    }
+    else {
+        color = y;
+    }
+
+    // Random rotation for trail square
+    static std::random_device rd;
+    static std::mt19937 gen(rd());
+    static std::uniform_real_distribution<float> dist(0.0f, 360.0f);
+
+    PhysicsRectangle& square = shipTrail.Create();
+    square.setSize(Vector2f(TRAIL_SIZE, TRAIL_SIZE));
+    square.setCenter(Vector2f(pos.x, pos.y));
+    square.setVelocity(Vector2f(direction * 5, 0));
+    square.setRotation(dist(gen));
+    square.setFillColor(color);
 }
 
 // Helper to load a texture
