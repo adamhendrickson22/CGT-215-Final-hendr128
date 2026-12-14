@@ -972,6 +972,7 @@ Vector2f getTextSize(Text text) {
     return Vector2f(r.width, r.height);
 }
 
+// Check if the given alien has already been hit
 bool isDestroyed(PhysicsSprite* alien) {
     for (PhysicsSprite* a : destroyedAliens) {
         if (a == alien) {
