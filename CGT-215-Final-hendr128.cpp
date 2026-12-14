@@ -56,6 +56,7 @@ void spawnItem(Vector2f);
 void givePowerUp();
 void tripleShoot(float);
 void drawTrail();
+bool isDestroyed(PhysicsSprite*);
 
 // Game variables
 RenderWindow window(VideoMode(SCREEN_X, SCREEN_Y), "Defender");
@@ -81,6 +82,7 @@ PhysicsShapeList<PhysicsSprite> alienBullets;
 PhysicsShapeList<PhysicsRectangle> shipBullets;
 PhysicsShapeList<PhysicsSprite> items;
 PhysicsShapeList<PhysicsRectangle> shipTrail;
+vector<PhysicsSprite*> destroyedAliens;
 
 // Load and create the hit sound effect
 Sound shootSound;
@@ -279,6 +281,7 @@ int main()
                 alienBullets.DoRemovals();
                 items.DoRemovals();
                 shipTrail.DoRemovals();
+                destroyedAliens.clear();
 
                 window.clear();
                 window.draw(bgOne);
@@ -318,16 +321,19 @@ int main()
 
                 // Draw bullets and remove any that go off the screen
                 for (PhysicsRectangle& b : shipBullets) {
+                    window.draw(b);
+                    wrapObject(b, shipX);
+
                     if (std::abs(b.getCenter().x - shipX) > MAX_BULLET_X) {
                         world.RemovePhysicsBody(b);
                         shipBullets.QueueRemove(b);
                     }
-
-                    window.draw(b);
-                    wrapObject(b, shipX);
                 }
 
                 for (PhysicsSprite& b : alienBullets) {
+                    window.draw(b);
+                    wrapObject(b, shipX);
+
                     float objX = b.getCenter().x;
                     float objY = b.getCenter().y;
                     if (std::abs(objX - shipX) > MAX_BULLET_X) {
@@ -338,9 +344,6 @@ int main()
                         world.RemovePhysicsBody(b);
                         alienBullets.QueueRemove(b);
                     }
-
-                    window.draw(b);
-                    wrapObject(b, shipX);
                 }
 
                 for (PhysicsSprite& i : items) {
@@ -415,7 +418,8 @@ int main()
             gameOverText.setString("GAME OVER");
             
             Vector2f sz = getTextSize(gameOverText);
-            gameOverText.setPosition(SCREEN_X / 2 - (sz.x / 2), UI_HEIGHT + (WORLD_Y / 2) - (sz.y / 2));
+            gameOverText.setPosition(SCREEN_X / 2 - (sz.x / 2), (SCREEN_Y / 2) - (sz.y / 2));
+            window.clear();
             window.draw(gameOverText);
             window.display();
 
@@ -443,16 +447,23 @@ int main()
                     alienBullets.QueueRemove(b);
                 }
 
+                for (auto& i : items) {
+                    world.RemovePhysicsBody(i);
+                    items.QueueRemove(i);
+                }
+
                 landers.DoRemovals();
                 mutants.DoRemovals();
                 shipBullets.DoRemovals();
                 alienBullets.DoRemovals();
                 items.DoRemovals();
                 shipTrail.DoRemovals();
+                destroyedAliens.clear();
 
                 numAliens = 0;
                 numItems = 0;
 
+                resetShip();
                 ship->setCenter(Vector2f(WORLD_X / 2, WORLD_Y / 2));
 
                 score = 0;
@@ -753,6 +764,9 @@ PhysicsRectangle& createBullet(float direction) {
         for (PhysicsSprite& l : landers) {
             if (result.object2 == l)
             {
+                if (isDestroyed(&l)) return;
+                destroyedAliens.push_back(&l);
+
                 hit = true;
                 alienDieSound.play();
 
@@ -775,6 +789,9 @@ PhysicsRectangle& createBullet(float direction) {
         for (PhysicsSprite& m : mutants) {
             if (result.object2 == m)
             {
+                if (isDestroyed(&m)) return;
+                destroyedAliens.push_back(&m);
+
                 hit = true;
                 numAliens--;
                 score += 300;
@@ -795,6 +812,7 @@ PhysicsRectangle& createBullet(float direction) {
         for (PhysicsSprite& b : alienBullets) {
             if (result.object2 == b) {
                 hit = true;
+
                 world.RemovePhysicsBody(bullet);
                 shipBullets.QueueRemove(bullet);
                 return;
@@ -821,8 +839,9 @@ void tripleShoot(float direction) {
         if (i == 0) y_offset = BULLET_HEIGHT * 6;
         else if (i == 2) y_offset = -(BULLET_HEIGHT * 6);
 
-Vector2f pos = ship->getCenter();
-b.setCenter(Vector2f(pos.x, pos.y + y_offset));
+
+        Vector2f pos = ship->getCenter();
+        b.setCenter(Vector2f(pos.x, pos.y + y_offset));
     }
 }
 
@@ -850,6 +869,7 @@ void createAlienBullet(PhysicsSprite& alien) {
         }
         else if (result.object2 != alien) {
             hit = true;
+
             world.RemovePhysicsBody(bullet);
             alienBullets.QueueRemove(bullet);
             return;
@@ -950,4 +970,13 @@ void loadTex(Texture& tex, string filename) {
 Vector2f getTextSize(Text text) {
     FloatRect r = text.getGlobalBounds();
     return Vector2f(r.width, r.height);
+}
+
+bool isDestroyed(PhysicsSprite* alien) {
+    for (PhysicsSprite* a : destroyedAliens) {
+        if (a == alien) {
+            return true;
+        }
+    }
+    return false;
 }
